@@ -182,8 +182,12 @@ describe('two restores at the same moment', () => {
     const data = file(await exportBackup(pg));
     const target = await makeDb();
     await add.tenant(target, 'already-here');
-    await expect(restoreBackup(target, data)).rejects.toThrow(/not empty/);
-    expect(await count(target, 'users')).toBe(1); // a still-open transaction would make this wait or fail
+    const queries: string[] = [];
+    const spy = { query: (t: string, p?: unknown[]) => { queries.push(t); return target.query(t, p as never); } };
+    await expect(restoreBackup(spy, data)).rejects.toThrow(/not empty/);
+    expect(queries.at(-1)).toBe('ROLLBACK'); // the transaction (and its locks) was ended, not left open
+    expect(queries.filter((q) => q === 'BEGIN')).toHaveLength(1);
+    expect(await count(target, 'users')).toBe(1);
     await target.query(`DELETE FROM users`);
     expect(await restoreBackup(target, data)).toBeTruthy(); // and a later restore works
   });
